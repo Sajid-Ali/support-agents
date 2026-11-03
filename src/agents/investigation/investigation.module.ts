@@ -1,11 +1,12 @@
 import { Module } from '@nestjs/common';
 
+import { LlmModule } from '../../llm/llm.module.js';
 import { InvestigationAgent } from './investigation.agent.js';
-import { TransactionsModule } from '../../tools/transactions/transaction.module.js';
+import { ToolExecutorModule } from '../../tools/tool-executor.module.js';
 
 @Module({
-    imports: [TransactionsModule],
-    providers: [InvestigationAgent],
-    exports: [InvestigationAgent],
+  imports: [LlmModule, ToolExecutorModule],
+  providers: [InvestigationAgent],
+  exports: [InvestigationAgent],
 })
 export class InvestigationModule {}
