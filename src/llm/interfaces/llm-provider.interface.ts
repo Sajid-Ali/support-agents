@@ -16,6 +16,11 @@ export interface LlmToolResponse {
   functionCalls: LlmFunctionCall[];
 }
 
+export type LlmToolExecutor = (
+  toolName: string,
+  args: unknown,
+) => Promise<unknown>;
+
 export interface LlmProvider {
   readonly providerName: string;
 
@@ -25,6 +30,13 @@ export interface LlmProvider {
     request: LlmRequest,
     tools: FunctionDeclaration[],
   ): Promise<LlmToolResponse>;
+
+  runToolLoop?(
+    request: LlmRequest,
+    tools: FunctionDeclaration[],
+    executeTool: LlmToolExecutor,
+    maxIterations?: number,
+  ): Promise<string>;
 }
 
 export const LLM_PROVIDER = 'LLM_PROVIDER';
