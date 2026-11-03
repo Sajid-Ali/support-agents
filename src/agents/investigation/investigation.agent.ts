@@ -1,15 +1,38 @@
-import { Injectable } from '@nestjs/common';
+import { Inject, Injectable } from '@nestjs/common';
+import { z } from 'zod';
 
 import {
   InvestigationResult,
   InvestigationSchema,
 } from './investigation.schema.js';
+import { ToolExecutor } from '../../tools/tool-executor.service.js';
+import { LLM_PROVIDER } from '../../llm/interfaces/llm-provider.interface.js';
+import type { LlmProvider } from '../../llm/interfaces/llm-provider.interface.js';
 import { SupportContext } from '../shared/interfaces/support-context.interface.js';
-import { TransactionService } from '../../tools/transactions/transaction.service.js';
+import { getTransactionByIdDeclaration } from '../../tools/transactions/transaction.tools.js';
+
+const TransactionToolResultSchema = z.union([
+  z.object({
+    transactionId: z.string(),
+    status: z.enum(['completed', 'pending', 'failed']),
+    amount: z.number(),
+    currency: z.string(),
+    transactionType: z.enum(['domestic', 'international']),
+  }),
+  z.object({
+    found: z.literal(false),
+    transaction_id: z.string(),
+    message: z.string(),
+  }),
+]);
 
 @Injectable()
 export class InvestigationAgent {
-  constructor(private readonly transactionService: TransactionService) {}
+  constructor(
+    @Inject(LLM_PROVIDER)
+    private readonly llmProvider: LlmProvider,
+    private readonly toolExecutor: ToolExecutor,
+  ) {}
 
   async execute(context: SupportContext): Promise<InvestigationResult> {
     const classification = context.classification;
@@ -20,12 +43,12 @@ export class InvestigationAgent {
 
     const transactionId = classification?.entities.transaction_id;
 
-    if (!classification?.requires_investigation) {
+    if (!classification.requires_investigation) {
       return this.createResult({
         status: 'not_required',
         findings: 'No transaction investigation is required.',
         nextAction: 'Continue with the support workflow.',
-        transactionId: transactionId ?? null,
+        transactionId,
       });
     }
 
@@ -34,36 +57,70 @@ export class InvestigationAgent {
         status: 'needs_more_information',
         findings: 'A transaction ID is required to investigate this request.',
         nextAction: 'Ask the customer to provide their transaction ID.',
-        transactionId: transactionId ?? null,
+        transactionId: null,
       });
     }
 
-    const transaction = await this.transactionService.findById(transactionId);
-
-    if (!transaction) {
-      return this.createResult({
-        status: 'not_found',
-        findings: 'No transaction was found for the provided transaction ID.',
-        nextAction: 'Verify the transaction ID with the customer.',
-        transactionId: transactionId ?? null,
-      });
+    if (!this.llmProvider.runToolLoop) {
+      throw new Error(
+        'The configured LLM provider does not support tool calling.',
+      );
     }
 
-    const result: InvestigationResult = {
-      status: 'investigated',
-      transaction: {
-        transaction_id: transaction.transactionId,
-        transaction_status: transaction.status,
-        amount: transaction.amount,
-        currency: transaction.currency,
-        transaction_type: transaction.transactionType,
+    const investigationResponse = await this.llmProvider.runToolLoop(
+      {
+        systemPrompt: [
+          'You are a transaction investigation agent.',
+          'Your task is to investigate the transaction described in the customer request.',
+          'Use get_transaction_by_id when a transaction ID is provided.',
+          'Never invent transaction details.',
+          'Use only the results returned by available tools.',
+          'Do not answer the customer directly.',
+          'After receiving the tool result, summarize your findings.',
+          'Return valid JSON matching this structure:',
+          '{',
+          '"status": "investigated" or "not_found",',
+          '"transaction": {',
+          '"transaction_id": "string or null",',
+          '"transaction_status": "completed, pending, failed, or unknown",',
+          '"amount": "number or null",',
+          '"currency": "string or null",',
+          '"transaction_type": "domestic, international, or unknown"',
+          '},',
+          '"findings": "string",',
+          '"next_action": "string",',
+          '"requires_human_review": "boolean"',
+          '}',
+        ].join(' '),
+        userPrompt: [
+          `Customer message: ${context.customerMessage}`,
+          `Classified intent: ${classification.intent}`,
+          `Transaction ID: ${transactionId}`,
+        ].join('\n'),
       },
-      findings: `Transaction was found with status: ${transaction.status}.`,
-      next_action: this.getNextAction(transaction.status),
-      requires_human_review: transaction.status === 'failed',
-    };
+      [getTransactionByIdDeclaration],
+      async (toolName, args) => {
+        if (toolName !== 'get_transaction_by_id') {
+          throw new Error(`Unsupported tool: ${toolName}`);
+        }
 
-    return InvestigationSchema.parse(result);
+        const toolArgs = z
+          .object({
+            transaction_id: z.string().min(1),
+          })
+          .parse(args);
+
+        if (toolArgs.transaction_id !== transactionId) {
+          throw new Error('Gemini requested a different transaction ID.');
+        }
+
+        const result = await this.toolExecutor.execute(toolName, toolArgs);
+
+        return TransactionToolResultSchema.parse(result);
+      },
+    );
+
+    return this.parseInvestigationResponse(investigationResponse);
   }
 
   private createResult(params: {
@@ -87,16 +144,22 @@ export class InvestigationAgent {
     });
   }
 
-  private getNextAction(status: 'completed' | 'pending' | 'failed'): string {
-    switch (status) {
-      case 'completed':
-        return 'Inform the customer that the transaction was completed.';
+  private parseInvestigationResponse(response: string): InvestigationResult {
+    const jsonResponse = response
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/, '');
 
-      case 'pending':
-        return 'Check the transaction processing timeline and provide the customer with an update.';
+    const parsedResponse: unknown = JSON.parse(jsonResponse);
 
-      case 'failed':
-        return 'Escalate the failed transaction for human review.';
-    }
+    const result = InvestigationSchema.parse(parsedResponse);
+
+    return {
+      ...result,
+      requires_human_review:
+        result.requires_human_review ||
+        (result.status === 'investigated' &&
+          result.transaction.transaction_status === 'failed'),
+    };
   }
 }
