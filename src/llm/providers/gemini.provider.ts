@@ -7,6 +7,7 @@ import {
   LlmRequest,
   LlmFunctionCall,
   LlmToolResponse,
+  LlmToolExecutor,
 } from '../interfaces/llm-provider.interface.js';
 
 export class GeminiProvider implements LlmProvider {
@@ -128,5 +129,91 @@ export class GeminiProvider implements LlmProvider {
 
       throw error;
     }
+  }
+
+  async runToolLoop(
+    request: LlmRequest,
+    tools: FunctionDeclaration[],
+    executeTool: LlmToolExecutor,
+    maxIterations = 3,
+  ): Promise<string> {
+    const startTime = Date.now();
+
+    const chat = this.client.chats.create({
+      model: this.model,
+      config: {
+        systemInstruction: request.systemPrompt,
+        tools: [
+          {
+            functionDeclarations: tools,
+          },
+        ],
+        toolConfig: {
+          functionCallingConfig: {
+            mode: FunctionCallingConfigMode.AUTO,
+          },
+        },
+        temperature: 0.1,
+        maxOutputTokens: 512,
+      },
+    });
+
+    let response = await chat.sendMessage({
+      message: request.userPrompt,
+    });
+
+    for (let iteration = 0; iteration < maxIterations; iteration++) {
+      const functionCalls = response.functionCalls ?? [];
+
+      if (functionCalls.length === 0) {
+        if (!response.text) {
+          throw new Error('Gemini returned an empty final response.');
+        }
+
+        this.logger.log(
+          `[Gemini] Tool loop completed in ${Date.now() - startTime}ms`,
+        );
+
+        return response.text;
+      }
+
+      const functionResponses = [];
+
+      for (const call of functionCalls) {
+        if (!call.name) {
+          throw new Error('Gemini returned a function call without a name.');
+        }
+
+        this.logger.log(`[Gemini] Executing tool: ${call.name}`);
+
+        const result = await executeTool(call.name, call.args ?? {});
+
+        functionResponses.push({
+          functionResponse: {
+            name: call.name,
+            ...(call.id ? { id: call.id } : {}),
+            response: {
+              result,
+            },
+          },
+        });
+      }
+
+      response = await chat.sendMessage({
+        message: functionResponses,
+      });
+    }
+
+    if (response.functionCalls?.length) {
+      throw new Error(
+        `Gemini exceeded the maximum of ${maxIterations} tool iterations.`,
+      );
+    }
+
+    if (!response.text) {
+      throw new Error('Gemini returned an empty final response.');
+    }
+
+    return response.text;
   }
 }
