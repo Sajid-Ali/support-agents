@@ -10,7 +10,6 @@ import type { ClassificationResult } from '../classification/classification.sche
 import type {
   AgentHandoff,
   SupportContext,
-  SupportStep,
 } from '../shared/interfaces/support-context.interface.js';
 
 @Injectable()
@@ -28,29 +27,80 @@ export class OrchestratorAgent {
       currentStep: 'classification',
       completedSteps: [],
       requiresHumanReview: false,
+      handoff: {
+        from: 'classification',
+        to: 'classification',
+        reason: 'Starting the support workflow.',
+      },
     };
-    // Step 1: Classification
-    context.currentStep = 'classification';
-    context.classification = await this.classificationAgent.execute(context);
-    context.completedSteps.push('classification');
 
-    // Step 2: Investigation
-    context.currentStep = 'investigation';
-    if (this.requiresInvestigation(context.classification)) {
-      context.investigation = await this.investigationAgent.execute(context);
-    } else {
-      context.investigation = this.createNotRequiredInvestigation();
+    while (context.handoff) {
+      const handoff = context.handoff;
+
+      switch (handoff.to) {
+        case 'classification': {
+          context.currentStep = 'classification';
+
+          context.classification =
+            await this.classificationAgent.execute(context);
+
+          context.completedSteps.push('classification');
+          break;
+        }
+
+        case 'investigation': {
+          if (!context.classification) {
+            throw new Error('Classification result is missing.');
+          }
+
+          context.currentStep = 'investigation';
+
+          if (this.requiresInvestigation(context.classification)) {
+            context.investigation =
+              await this.investigationAgent.execute(context);
+          } else {
+            context.investigation = this.createNotRequiredInvestigation();
+          }
+
+          context.requiresHumanReview =
+            context.investigation.requires_human_review;
+
+          context.completedSteps.push('investigation');
+          break;
+        }
+
+        case 'resolution': {
+          context.currentStep = 'resolution';
+
+          context.resolution = await this.resolutionAgent.execute(context);
+
+          context.completedSteps.push('resolution');
+          break;
+        }
+
+        case 'human_review': {
+          context.requiresHumanReview = true;
+          context.handoff = undefined;
+          break;
+        }
+
+        case 'review':
+          throw new Error('Review Agent is not implemented yet.');
+
+        case 'completed': {
+          context.currentStep = 'completed';
+          context.handoff = undefined;
+          break;
+        }
+      }
+
+      if (
+        context.handoff?.to !== 'human_review' &&
+        context.handoff?.to !== 'completed'
+      ) {
+        context.handoff = this.determineNextHandoff(context);
+      }
     }
-    context.completedSteps.push('investigation');
-
-    // Step 3: Resolution
-    context.currentStep = 'resolution';
-    context.resolution = await this.resolutionAgent.execute(context);
-    context.completedSteps.push('resolution');
-
-    // Step 4: Finalize workflow
-    context.requiresHumanReview = context.investigation.requires_human_review;
-    context.currentStep = 'completed';
 
     return {
       request_id: context.requestId,
@@ -97,14 +147,6 @@ export class OrchestratorAgent {
   }
 
   private determineNextHandoff(context: SupportContext): AgentHandoff {
-    if (context.requiresHumanReview) {
-      return {
-        from: context.currentStep as SupportStep,
-        to: 'human_review',
-        reason: 'The request requires human review.',
-      };
-    }
-
     if (!context.classification) {
       return {
         from: 'classification',
@@ -113,22 +155,27 @@ export class OrchestratorAgent {
       };
     }
 
-    if (
-      context.classification.requires_investigation &&
-      !context.investigation
-    ) {
+    if (!context.investigation) {
       return {
         from: 'classification',
         to: 'investigation',
-        reason: 'The request requires transaction investigation.',
+        reason: 'The investigation stage has not been completed.',
       };
     }
 
     if (!context.resolution) {
       return {
-        from: context.investigation ? 'investigation' : 'classification',
+        from: 'investigation',
         to: 'resolution',
-        reason: 'The request is ready for customer response.',
+        reason: 'Investigation is complete. Prepare the customer response.',
+      };
+    }
+
+    if (context.requiresHumanReview) {
+      return {
+        from: 'resolution',
+        to: 'human_review',
+        reason: 'The request requires human review.',
       };
     }
 
