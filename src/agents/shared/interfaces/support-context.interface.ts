@@ -4,6 +4,15 @@ import type { ResolutionResult } from '../../resolution/resolution.schema.js';
 
 export type SupportStep = 'classification' | 'investigation' | 'resolution';
 
+export type HandoffTarget =
+  SupportStep | 'review' | 'human_review' | 'completed';
+
+export interface AgentHandoff {
+  from: SupportStep;
+  to: HandoffTarget;
+  reason: string;
+}
+
 export interface SupportContext {
   requestId: string;
   customerMessage: string;
@@ -16,4 +25,6 @@ export interface SupportContext {
   resolution?: ResolutionResult;
 
   requiresHumanReview: boolean;
+
+  headoff?: AgentHandoff;
 }
