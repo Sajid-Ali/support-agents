@@ -7,7 +7,11 @@ import { ClassificationAgent } from '../classification/classification.agent.js';
 
 import type { InvestigationResult } from '../investigation/investigation.schema.js';
 import type { ClassificationResult } from '../classification/classification.schema.js';
-import type { SupportContext } from '../shared/interfaces/support-context.interface.js';
+import type {
+  AgentHandoff,
+  SupportContext,
+  SupportStep,
+} from '../shared/interfaces/support-context.interface.js';
 
 @Injectable()
 export class OrchestratorAgent {
@@ -89,6 +93,49 @@ export class OrchestratorAgent {
       findings: 'Investigation is not required for this request.',
       next_action: 'Respond based on the customer request.',
       requires_human_review: false,
+    };
+  }
+
+  private determineNextHandoff(context: SupportContext): AgentHandoff {
+    if (context.requiresHumanReview) {
+      return {
+        from: context.currentStep as SupportStep,
+        to: 'human_review',
+        reason: 'The request requires human review.',
+      };
+    }
+
+    if (!context.classification) {
+      return {
+        from: 'classification',
+        to: 'classification',
+        reason: 'Classification has not been completed.',
+      };
+    }
+
+    if (
+      context.classification.requires_investigation &&
+      !context.investigation
+    ) {
+      return {
+        from: 'classification',
+        to: 'investigation',
+        reason: 'The request requires transaction investigation.',
+      };
+    }
+
+    if (!context.resolution) {
+      return {
+        from: context.investigation ? 'investigation' : 'classification',
+        to: 'resolution',
+        reason: 'The request is ready for customer response.',
+      };
+    }
+
+    return {
+      from: 'resolution',
+      to: 'completed',
+      reason: 'The support workflow has completed.',
     };
   }
 }
