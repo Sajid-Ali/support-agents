@@ -26,5 +26,5 @@ export interface SupportContext {
 
   requiresHumanReview: boolean;
 
-  headoff?: AgentHandoff;
+  handoff?: AgentHandoff;
 }
