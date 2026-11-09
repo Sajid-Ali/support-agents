@@ -23,7 +23,7 @@ export class GeminiProvider implements LlmProvider {
     this.client = new GoogleGenAI({
       apiKey,
       httpOptions: {
-        timeout: 90000,
+        timeout: 120000,
       },
     });
   }
@@ -37,6 +37,19 @@ export class GeminiProvider implements LlmProvider {
         Object.keys(
           (request.responseSchema?.properties as Record<string, unknown>) ?? {},
         ),
+      );
+      console.log(
+        JSON.stringify({
+          model: this.model,
+          contents: request.userPrompt,
+          config: {
+            systemInstruction: request.systemPrompt,
+            responseMimeType: 'application/json',
+            responseJsonSchema: request.responseSchema,
+            temperature: 0.1,
+            maxOutputTokens: 512,
+          },
+        }),
       );
       const response = await this.client.models.generateContent({
         model: this.model,
@@ -58,6 +71,7 @@ export class GeminiProvider implements LlmProvider {
 
       return response.text;
     } catch (error) {
+      console.log('🚀 ~ GeminiProvider ~ generateText ~ error:', error);
       const status = (error as { status?: number }).status;
 
       this.logger.error(
