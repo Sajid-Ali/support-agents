@@ -9,6 +9,7 @@ export class SupportService {
   constructor(private readonly orchestratorAgent: OrchestratorAgent) {}
 
   async processRequest(message: string) {
+    this.logger.log('Processing support request');
     this.logger.log(
       `Processing request via ${OrchestratorAgent.name} provider`,
     );
@@ -16,7 +17,8 @@ export class SupportService {
     const result = await this.orchestratorAgent.execute(message);
 
     this.logger.log(`Request processed via ${OrchestratorAgent.name} provider`);
-
+    this.logger.log('Support request processed successfully');
+    
     return result;
   }
 }
