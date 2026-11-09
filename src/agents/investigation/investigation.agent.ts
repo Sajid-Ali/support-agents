@@ -43,7 +43,16 @@ export class InvestigationAgent {
 
     const transactionId = classification?.entities.transaction_id;
 
-    if (!classification.requires_investigation) {
+    const requiresInvestigation =
+      classification.requires_investigation ||
+      [
+        'check_transaction_status',
+        'report_failed_transaction',
+        'report_duplicate_transaction',
+        'request_refund',
+      ].includes(classification.intent);
+
+    if (!requiresInvestigation) {
       return this.createResult({
         status: 'not_required',
         findings: 'No transaction investigation is required.',
