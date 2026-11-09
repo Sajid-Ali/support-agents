@@ -10,6 +10,17 @@ import {
   LlmToolExecutor,
 } from '../interfaces/llm-provider.interface.js';
 
+const MAX_RETRY_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 1000;
+
+const RETRYABLE_STATUS_CODES = [408, 429, 500, 502, 503, 504];
+
+interface GeminiErrorDetails {
+  status?: number;
+  code?: string;
+  message: string;
+}
+
 export class GeminiProvider implements LlmProvider {
   readonly providerName = 'gemini';
 
@@ -38,8 +49,9 @@ export class GeminiProvider implements LlmProvider {
           (request.responseSchema?.properties as Record<string, unknown>) ?? {},
         ),
       );
-      console.log(
-        JSON.stringify({
+
+      const response = await this.withRetry('generateText', () =>
+        this.client.models.generateContent({
           model: this.model,
           contents: request.userPrompt,
           config: {
@@ -51,17 +63,6 @@ export class GeminiProvider implements LlmProvider {
           },
         }),
       );
-      const response = await this.client.models.generateContent({
-        model: this.model,
-        contents: request.userPrompt,
-        config: {
-          systemInstruction: request.systemPrompt,
-          responseMimeType: 'application/json',
-          responseJsonSchema: request.responseSchema,
-          temperature: 0.1,
-          maxOutputTokens: 512,
-        },
-      });
 
       this.logger.log(`Request completed in ${Date.now() - startTime}ms`);
 
@@ -71,7 +72,6 @@ export class GeminiProvider implements LlmProvider {
 
       return response.text;
     } catch (error) {
-      console.log('🚀 ~ GeminiProvider ~ generateText ~ error:', error);
       const status = (error as { status?: number }).status;
 
       this.logger.error(
@@ -88,9 +88,8 @@ export class GeminiProvider implements LlmProvider {
     tools: FunctionDeclaration[],
   ): Promise<LlmToolResponse> {
     const startTime = Date.now();
-
-    try {
-      const response = await this.client.models.generateContent({
+    const response = await this.withRetry('generateWithTools', () =>
+      this.client.models.generateContent({
         model: this.model,
         contents: request.userPrompt,
         config: {
@@ -108,41 +107,32 @@ export class GeminiProvider implements LlmProvider {
           temperature: 0.1,
           maxOutputTokens: 512,
         },
-      });
+      }),
+    );
 
-      this.logger.log(
-        `[Gemini] Tool request completed in ${Date.now() - startTime}ms`,
-      );
+    this.logger.log(
+      `[Gemini] Tool request completed in ${Date.now() - startTime}ms`,
+    );
 
-      const functionCalls: LlmFunctionCall[] = (
-        response.functionCalls ?? []
-      ).flatMap((call) => {
-        if (!call.name) {
-          return [];
-        }
+    const functionCalls: LlmFunctionCall[] = (
+      response.functionCalls ?? []
+    ).flatMap((call) => {
+      if (!call.name) {
+        return [];
+      }
 
-        return [
-          {
-            name: call.name,
-            args: call.args ?? {},
-          },
-        ];
-      });
+      return [
+        {
+          name: call.name,
+          args: call.args ?? {},
+        },
+      ];
+    });
 
-      return {
-        text: response.text,
-        functionCalls,
-      };
-    } catch (error) {
-      const status = (error as { status?: number }).status;
-
-      this.logger.error(
-        `Gemini tool request failed${status ? ` (HTTP ${status})` : ''}`,
-        error instanceof Error ? error.stack : String(error),
-      );
-
-      throw error;
-    }
+    return {
+      text: response.text,
+      functionCalls,
+    };
   }
 
   async runToolLoop(
@@ -229,5 +219,93 @@ export class GeminiProvider implements LlmProvider {
     }
 
     return response.text;
+  }
+
+  private getErrorDetails(error: unknown): GeminiErrorDetails {
+    if (!(error instanceof Error)) {
+      return { message: String(error) };
+    }
+
+    const details = error as Error & {
+      status?: number;
+      code?: string;
+      cause?: { code?: string };
+    };
+
+    return {
+      status: details.status,
+      code: details.code ?? details.cause?.code,
+      message: error.message,
+    };
+  }
+
+  private isRetryableError(error: unknown): boolean {
+    const { status, code, message } = this.getErrorDetails(error);
+
+    if (status !== undefined) {
+      return RETRYABLE_STATUS_CODES.includes(status);
+    }
+
+    const retryableCodes = [
+      'ETIMEDOUT',
+      'ECONNRESET',
+      'ECONNREFUSED',
+      'EAI_AGAIN',
+      'UND_ERR_CONNECT_TIMEOUT',
+      'UND_ERR_HEADERS_TIMEOUT',
+    ];
+
+    return (
+      (code !== undefined && retryableCodes.includes(code)) ||
+      message.toLowerCase().includes('fetch failed') ||
+      message.toLowerCase().includes('timed out')
+    );
+  }
+
+  private async withRetry<T>(
+    operationName: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    for (let attempt = 1; attempt <= MAX_RETRY_ATTEMPTS; attempt++) {
+      const startTime = Date.now();
+
+      try {
+        const result = await operation();
+
+        if (attempt > 1) {
+          this.logger.log(
+            `[Gemini] ${operationName} succeeded on attempt ${attempt}`,
+          );
+        }
+
+        this.logger.debug(
+          `[Gemini] ${operationName} completed in ${Date.now() - startTime}ms`,
+        );
+
+        return result;
+      } catch (error) {
+        const { status, message } = this.getErrorDetails(error);
+
+        const shouldRetry =
+          attempt < MAX_RETRY_ATTEMPTS && this.isRetryableError(error);
+
+        this.logger.warn(
+          `[Gemini] ${operationName} failed on attempt ${attempt}/${MAX_RETRY_ATTEMPTS}` +
+            `${status ? ` (HTTP ${status})` : ''}: ${message}`,
+        );
+
+        if (!shouldRetry) {
+          throw error;
+        }
+
+        const delay = RETRY_DELAY_MS * 2 ** (attempt - 1);
+
+        this.logger.log(`[Gemini] Retrying ${operationName} in ${delay}ms`);
+
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+    }
+
+    throw new Error(`[Gemini] ${operationName} failed after retries`);
   }
 }
