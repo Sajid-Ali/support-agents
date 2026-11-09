@@ -95,10 +95,14 @@ export class OrchestratorAgent {
       }
 
       if (
-        context.handoff?.to !== 'human_review' &&
-        context.handoff?.to !== 'completed'
+        context.handoff &&
+        context.handoff.to !== 'human_review' &&
+        context.handoff.to !== 'completed'
       ) {
-        context.handoff = this.determineNextHandoff(context);
+        const handoff = this.determineNextHandoff(context);
+        if (handoff) {
+          context.handoff = handoff;
+        }
       }
     }
 
