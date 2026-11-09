@@ -12,6 +12,8 @@ import type {
   SupportContext,
 } from '../shared/interfaces/support-context.interface.js';
 
+const MAX_WORKFLOW_STEPS = 4;
+
 @Injectable()
 export class OrchestratorAgent {
   constructor(
@@ -34,8 +36,20 @@ export class OrchestratorAgent {
       },
     };
 
+    let executionCount = 0;
+
     while (context.handoff) {
+      if (executionCount >= MAX_WORKFLOW_STEPS) {
+        throw new Error(
+          `Workflow exceeded the maximum execution limit of ${MAX_WORKFLOW_STEPS} steps.`,
+        );
+      }
+
+      executionCount++;
+
       const handoff = context.handoff;
+
+      this.validateHandoff(context, handoff);
 
       switch (handoff.to) {
         case 'classification': {
@@ -99,10 +113,7 @@ export class OrchestratorAgent {
         context.handoff.to !== 'human_review' &&
         context.handoff.to !== 'completed'
       ) {
-        const handoff = this.determineNextHandoff(context);
-        if (handoff) {
-          context.handoff = handoff;
-        }
+        context.handoff = this.determineNextHandoff(context);
       }
     }
 
@@ -115,6 +126,55 @@ export class OrchestratorAgent {
         requires_human_review: context.requiresHumanReview,
       },
     };
+  }
+
+  private validateHandoff(
+    context: SupportContext,
+    handoff: AgentHandoff,
+  ): void {
+    if (handoff.from !== context.currentStep) {
+      throw new Error(
+        `Invalid handoff source: expected ${context.currentStep}, received ${handoff.from}.`,
+      );
+    }
+
+    switch (handoff.from) {
+      case 'classification': {
+        if (handoff.to === 'classification') {
+          if (context.completedSteps.includes('classification')) {
+            throw new Error('Classification has already been completed.');
+          }
+
+          return;
+        }
+
+        if (handoff.to === 'investigation') {
+          return;
+        }
+
+        break;
+      }
+
+      case 'investigation': {
+        if (handoff.to === 'resolution') {
+          return;
+        }
+
+        break;
+      }
+
+      case 'resolution': {
+        if (handoff.to === 'human_review' || handoff.to === 'completed') {
+          return;
+        }
+
+        break;
+      }
+    }
+
+    throw new Error(
+      `Invalid workflow transition: ${handoff.from} -> ${handoff.to}.`,
+    );
   }
 
   private requiresInvestigation(classification: ClassificationResult): boolean {
