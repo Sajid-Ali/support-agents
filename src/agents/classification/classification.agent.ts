@@ -1,6 +1,7 @@
-import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
+import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   ClassificationResult,
@@ -13,19 +14,17 @@ import { SupportContext } from '../shared/interfaces/support-context.interface.j
 
 @Injectable()
 export class ClassificationAgent implements OnModuleInit {
+  private readonly logger = new Logger(ClassificationAgent.name);
   private systemPrompt: string;
   constructor(
     @Inject(LLM_PROVIDER) private readonly llmProvider: LlmProvider,
   ) {}
 
   async onModuleInit() {
-    const definitionFile = join(
-      process.cwd(),
-      'src',
-      'agents',
-      'classification',
-      'classification.agent.md',
-    );
+    this.logger.log('Classification agent definition loaded');
+    const currentDir = dirname(fileURLToPath(import.meta.url));
+
+    const definitionFile = join(currentDir, 'classification.agent.md');
     this.systemPrompt = (await readFile(definitionFile, 'utf8')).trim();
 
     if (!this.systemPrompt) {
