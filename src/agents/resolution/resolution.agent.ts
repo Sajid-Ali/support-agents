@@ -1,7 +1,7 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
-
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   ResolutionResult,
   ResolutionSchema,
@@ -21,13 +21,8 @@ export class ResolutionAgent implements OnModuleInit {
   ) {}
 
   async onModuleInit() {
-    const definitionFile = join(
-      process.cwd(),
-      'src',
-      'agents',
-      'resolution',
-      'resolution.agent.md',
-    );
+    const currentDir = dirname(fileURLToPath(import.meta.url));
+    const definitionFile = join(currentDir, 'resolution.agent.md');
     this.systemPrompt = (await readFile(definitionFile, 'utf8')).trim();
 
     if (!this.systemPrompt) {
