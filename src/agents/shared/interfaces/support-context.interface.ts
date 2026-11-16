@@ -4,8 +4,7 @@ import type { ResolutionResult } from '../../resolution/resolution.schema.js';
 
 export type SupportStep = 'classification' | 'investigation' | 'resolution';
 
-export type HandoffTarget =
-  SupportStep | 'review' | 'human_review' | 'completed';
+export type HandoffTarget = SupportStep | 'human_review' | 'completed';
 
 export interface AgentHandoff {
   from: SupportStep;
