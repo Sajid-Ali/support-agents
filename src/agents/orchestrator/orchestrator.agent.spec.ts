@@ -1,4 +1,3 @@
-
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { OrchestratorAgent } from './orchestrator.agent.js';
@@ -84,7 +83,7 @@ describe('OrchestratorAgent', () => {
     );
   });
 
-  it('should execute the complete support workflow', async () => {
+  it('should execute the complete support workflow in the correct order', async () => {
     classificationAgent.execute.mockResolvedValue(createClassification());
     investigationAgent.execute.mockResolvedValue(createInvestigation());
     resolutionAgent.execute.mockResolvedValue(createResolution());
@@ -97,9 +96,15 @@ describe('OrchestratorAgent', () => {
     expect(investigationAgent.execute).toHaveBeenCalledOnce();
     expect(resolutionAgent.execute).toHaveBeenCalledOnce();
 
-    expect(result.classification?.intent).toBe(
-      'check_transaction_status',
+    expect(
+      classificationAgent.execute.mock.invocationCallOrder[0],
+    ).toBeLessThan(investigationAgent.execute.mock.invocationCallOrder[0]);
+
+    expect(investigationAgent.execute.mock.invocationCallOrder[0]).toBeLessThan(
+      resolutionAgent.execute.mock.invocationCallOrder[0],
     );
+
+    expect(result.classification?.intent).toBe('check_transaction_status');
 
     expect(result.investigation?.status).toBe('investigated');
 
@@ -164,16 +169,16 @@ describe('OrchestratorAgent', () => {
         'Your transaction failed. Our support team will review it.',
     });
 
-    const result = await orchestrator.execute(
-      'My transaction 123456 failed.',
-    );
+    const result = await orchestrator.execute('My transaction 123456 failed.');
 
     expect(investigationAgent.execute).toHaveBeenCalledOnce();
     expect(resolutionAgent.execute).toHaveBeenCalledOnce();
 
-    expect(result.investigation?.transaction.transaction_status).toBe(
-      'failed',
+    expect(resolutionAgent.execute.mock.invocationCallOrder[0]).toBeGreaterThan(
+      investigationAgent.execute.mock.invocationCallOrder[0],
     );
+
+    expect(result.investigation?.transaction.transaction_status).toBe('failed');
 
     expect(result.resolution.requires_human_review).toBe(true);
   });
