@@ -13,7 +13,7 @@ import {
 const MAX_RETRY_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 1000;
 
-const RETRYABLE_STATUS_CODES = [408, 429, 500, 502, 503, 504];
+const RETRYABLE_STATUS_CODES = new Set([408, 429, 500, 502, 503, 504]);
 
 interface GeminiErrorDetails {
   status?: number;
@@ -72,7 +72,7 @@ export class GeminiProvider implements LlmProvider {
 
       return response.text;
     } catch (error) {
-      const status = (error as { status?: number }).status;
+      const status = this.getErrorDetails(error).status;
 
       this.logger.error(
         `Gemini request failed${status ? ` (HTTP ${status})` : ''}`,
@@ -88,17 +88,14 @@ export class GeminiProvider implements LlmProvider {
     tools: FunctionDeclaration[],
   ): Promise<LlmToolResponse> {
     const startTime = Date.now();
+
     const response = await this.withRetry('generateWithTools', () =>
       this.client.models.generateContent({
         model: this.model,
         contents: request.userPrompt,
         config: {
           systemInstruction: request.systemPrompt,
-          tools: [
-            {
-              functionDeclarations: tools,
-            },
-          ],
+          tools: [{ functionDeclarations: tools }],
           toolConfig: {
             functionCallingConfig: {
               mode: FunctionCallingConfigMode.AUTO,
@@ -147,11 +144,7 @@ export class GeminiProvider implements LlmProvider {
       model: this.model,
       config: {
         systemInstruction: request.systemPrompt,
-        tools: [
-          {
-            functionDeclarations: tools,
-          },
-        ],
+        tools: [{ functionDeclarations: tools }],
         toolConfig: {
           functionCallingConfig: {
             mode: FunctionCallingConfigMode.AUTO,
@@ -196,9 +189,7 @@ export class GeminiProvider implements LlmProvider {
           functionResponse: {
             name: call.name,
             ...(call.id ? { id: call.id } : {}),
-            response: {
-              result,
-            },
+            response: { result },
           },
         });
       }
@@ -222,20 +213,35 @@ export class GeminiProvider implements LlmProvider {
   }
 
   private getErrorDetails(error: unknown): GeminiErrorDetails {
-    if (!(error instanceof Error)) {
-      return { message: String(error) };
-    }
+    const details =
+      typeof error === 'object' && error !== null
+        ? (error as {
+            status?: unknown;
+            code?: unknown;
+            message?: unknown;
+            cause?: unknown;
+          })
+        : undefined;
 
-    const details = error as Error & {
-      status?: number;
-      code?: string;
-      cause?: { code?: string };
-    };
+    const cause =
+      typeof details?.cause === 'object' && details.cause !== null
+        ? (details.cause as { code?: unknown })
+        : undefined;
 
     return {
-      status: details.status,
-      code: details.code ?? details.cause?.code,
-      message: error.message,
+      status: typeof details?.status === 'number' ? details.status : undefined,
+      code:
+        typeof details?.code === 'string'
+          ? details.code
+          : typeof cause?.code === 'string'
+            ? cause.code
+            : undefined,
+      message:
+        error instanceof Error
+          ? error.message
+          : typeof details?.message === 'string'
+            ? details.message
+            : String(error),
     };
   }
 
@@ -243,7 +249,7 @@ export class GeminiProvider implements LlmProvider {
     const { status, code, message } = this.getErrorDetails(error);
 
     if (status !== undefined) {
-      return RETRYABLE_STATUS_CODES.includes(status);
+      return RETRYABLE_STATUS_CODES.has(status);
     }
 
     const retryableCodes = [
