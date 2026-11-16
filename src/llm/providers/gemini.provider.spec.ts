@@ -34,6 +34,7 @@ describe('GeminiProvider', () => {
     vi.useFakeTimers();
 
     provider = new GeminiProvider('test-api-key', 'test-model');
+
     generateContent = vi.fn();
     sendMessage = vi.fn();
     createChat = vi.fn().mockReturnValue({ sendMessage });
@@ -271,22 +272,22 @@ describe('GeminiProvider', () => {
 
       expect(sendMessage).toHaveBeenCalledTimes(2);
 
-      expect(sendMessage).toHaveBeenNthCalledWith(
-        2,
-        expect.objectContaining({
-          message: expect.arrayContaining([
-            expect.objectContaining({
+      // Verify that the tool result is returned to Gemini.
+      expect(sendMessage).toHaveBeenNthCalledWith(2, {
+        message: [
+          {
+            functionResponse: {
               id: 'call-1',
-              functionResponse: expect.objectContaining({
-                name: 'get_transaction',
-                response: {
+              name: 'get_transaction',
+              response: {
+                result: {
                   status: 'pending',
                 },
-              }),
-            }),
-          ]),
-        }),
-      );
+              },
+            },
+          },
+        ],
+      });
     });
 
     it('should execute multiple tools from one response', async () => {
@@ -380,7 +381,7 @@ describe('GeminiProvider', () => {
 
       await expect(
         provider.runToolLoop(request, tools, executeTool),
-      ).rejects.toThrow('Function call is missing a name');
+      ).rejects.toThrow('Gemini returned a function call without a name.');
 
       expect(executeTool).not.toHaveBeenCalled();
     });
