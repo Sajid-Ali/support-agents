@@ -213,6 +213,32 @@ describe('GeminiProvider', () => {
       });
     });
 
+    it('should create chat with the expected configuration', async () => {
+      sendMessage.mockResolvedValueOnce({
+        text: 'Your transaction is pending.',
+      });
+
+      const executeTool = vi.fn();
+
+      await provider.runToolLoop(request, tools, executeTool);
+
+      expect(createChat).toHaveBeenCalledTimes(1);
+
+      expect(createChat).toHaveBeenCalledWith(
+        expect.objectContaining({
+          model: 'test-model',
+          config: expect.objectContaining({
+            systemInstruction: request.systemPrompt,
+            tools: [
+              {
+                functionDeclarations: tools,
+              },
+            ],
+          }),
+        }),
+      );
+    });
+
     it('should execute a tool and return the final response', async () => {
       sendMessage
         .mockResolvedValueOnce({
@@ -244,6 +270,23 @@ describe('GeminiProvider', () => {
       });
 
       expect(sendMessage).toHaveBeenCalledTimes(2);
+
+      expect(sendMessage).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          message: expect.arrayContaining([
+            expect.objectContaining({
+              id: 'call-1',
+              functionResponse: expect.objectContaining({
+                name: 'get_transaction',
+                response: {
+                  status: 'pending',
+                },
+              }),
+            }),
+          ]),
+        }),
+      );
     });
 
     it('should execute multiple tools from one response', async () => {
@@ -337,9 +380,35 @@ describe('GeminiProvider', () => {
 
       await expect(
         provider.runToolLoop(request, tools, executeTool),
-      ).rejects.toThrow();
+      ).rejects.toThrow('Function call is missing a name');
 
       expect(executeTool).not.toHaveBeenCalled();
+    });
+
+    it('should use empty arguments when a function call has no arguments', async () => {
+      sendMessage
+        .mockResolvedValueOnce({
+          functionCalls: [
+            {
+              id: 'call-1',
+              name: 'get_transaction',
+            },
+          ],
+        })
+        .mockResolvedValueOnce({
+          text: 'Transaction lookup completed.',
+        });
+
+      const executeTool = vi.fn().mockResolvedValue({
+        status: 'not_found',
+      });
+
+      const result = await provider.runToolLoop(request, tools, executeTool);
+
+      expect(result).toBe('Transaction lookup completed.');
+
+      expect(executeTool).toHaveBeenCalledTimes(1);
+      expect(executeTool).toHaveBeenCalledWith('get_transaction', {});
     });
 
     it('should throw when maximum iterations are reached', async () => {
@@ -388,6 +457,18 @@ describe('GeminiProvider', () => {
       sendMessage.mockResolvedValueOnce({
         text: '',
       });
+
+      const executeTool = vi.fn();
+
+      await expect(
+        provider.runToolLoop(request, tools, executeTool),
+      ).rejects.toThrow();
+
+      expect(executeTool).not.toHaveBeenCalled();
+    });
+
+    it('should throw when the response has no text or function calls', async () => {
+      sendMessage.mockResolvedValueOnce({});
 
       const executeTool = vi.fn();
 
