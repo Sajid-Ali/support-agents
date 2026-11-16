@@ -57,6 +57,7 @@ export class OrchestratorAgent {
       const handoff = context.handoff;
 
       this.validateHandoff(context, handoff);
+      this.validatePrerequisites(context, handoff.to);
 
       switch (handoff.to) {
         case 'classification': {
@@ -230,5 +231,35 @@ export class OrchestratorAgent {
       to: 'completed',
       reason: 'The support workflow has completed.',
     };
+  }
+
+  private validatePrerequisites(
+    context: SupportContext,
+    target: HandoffTarget,
+  ): void {
+    switch (target) {
+      case 'classification':
+        return;
+
+      case 'investigation':
+        if (!context.classification) {
+          throw new Error(
+            'Cannot execute investigation without a classification result.',
+          );
+        }
+        return;
+
+      case 'resolution':
+        if (!context.classification || !context.investigation) {
+          throw new Error(
+            'Cannot execute resolution without classification and investigation results.',
+          );
+        }
+        return;
+
+      case 'human_review':
+      case 'completed':
+        return;
+    }
   }
 }
