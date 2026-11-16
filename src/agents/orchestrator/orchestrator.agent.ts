@@ -9,10 +9,17 @@ import type { InvestigationResult } from '../investigation/investigation.schema.
 import type { ClassificationResult } from '../classification/classification.schema.js';
 import type {
   AgentHandoff,
+  HandoffTarget,
   SupportContext,
+  SupportStep,
 } from '../shared/interfaces/support-context.interface.js';
 
 const MAX_WORKFLOW_STEPS = 4;
+const ALLOWED_TRANSITIONS: Record<SupportStep, readonly HandoffTarget[]> = {
+  classification: ['classification', 'investigation'],
+  investigation: ['resolution'],
+  resolution: ['human_review', 'completed'],
+};
 
 @Injectable()
 export class OrchestratorAgent {
@@ -98,9 +105,6 @@ export class OrchestratorAgent {
           break;
         }
 
-        case 'review':
-          throw new Error('Review Agent is not implemented yet.');
-
         case 'completed': {
           context.currentStep = 'completed';
           context.handoff = undefined;
@@ -138,43 +142,21 @@ export class OrchestratorAgent {
       );
     }
 
-    switch (handoff.from) {
-      case 'classification': {
-        if (handoff.to === 'classification') {
-          if (context.completedSteps.includes('classification')) {
-            throw new Error('Classification has already been completed.');
-          }
-
-          return;
-        }
-
-        if (handoff.to === 'investigation') {
-          return;
-        }
-
-        break;
-      }
-
-      case 'investigation': {
-        if (handoff.to === 'resolution') {
-          return;
-        }
-
-        break;
-      }
-
-      case 'resolution': {
-        if (handoff.to === 'human_review' || handoff.to === 'completed') {
-          return;
-        }
-
-        break;
-      }
+    if (
+      handoff.to !== 'human_review' &&
+      handoff.to !== 'completed' &&
+      context.completedSteps.includes(handoff.to)
+    ) {
+      throw new Error(`${handoff.to} has already been completed.`);
     }
 
-    throw new Error(
-      `Invalid workflow transition: ${handoff.from} -> ${handoff.to}.`,
-    );
+    const allowedTargets = ALLOWED_TRANSITIONS[handoff.from];
+
+    if (!allowedTargets.includes(handoff.to)) {
+      throw new Error(
+        `Invalid workflow transition: ${handoff.from} -> ${handoff.to}.`,
+      );
+    }
   }
 
   private requiresInvestigation(classification: ClassificationResult): boolean {
